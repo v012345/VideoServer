@@ -20,6 +20,8 @@ import (
 var ErrReplaced = errors.New("playback session replaced")
 
 type Result struct {
+	MIME         string  `json:"mimeType"`
+	HasAudio     bool    `json:"hasAudio"`
 	ID           string  `json:"sessionId"`
 	Mode         string  `json:"mode"`
 	URL          string  `json:"url"`
@@ -37,6 +39,12 @@ type session struct {
 	cancel    context.CancelFunc
 	done      chan struct{}
 	err       error // Written before done closes.
+}
+
+type Options struct {
+	Original bool
+	Force    bool
+	Stereo   bool
 }
 
 type Manager struct {
@@ -107,7 +115,7 @@ func (m *Manager) Reap(ctx context.Context) {
 	}
 }
 
-func (m *Manager) install(s *session, src media.Source, transcode bool) error {
+func (m *Manager) install(s *session, src media.Source, opts Options) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
@@ -116,13 +124,13 @@ func (m *Manager) install(s *session, src media.Source, transcode bool) error {
 	m.stopLocked()
 	s.last = time.Now()
 	s.ctx, s.cancel = context.WithCancel(context.Background())
-	if transcode {
+	if s.Mode == "hls" {
 		s.dir = filepath.Join(m.root, s.ID)
 		if err := os.Mkdir(s.dir, 0700); err != nil {
 			s.cancel()
 			return err
 		}
-		cmd := exec.CommandContext(s.ctx, m.bin, arguments(s.path, src, s.Start)...)
+		cmd := exec.CommandContext(s.ctx, m.bin, arguments(s.path, src, s.Start, opts)...)
 		cmd.Dir = s.dir
 		cmd.Stderr = os.Stderr
 		if err := cmd.Start(); err != nil {
@@ -137,19 +145,23 @@ func (m *Manager) install(s *session, src media.Source, transcode bool) error {
 	return nil
 }
 
-func (m *Manager) Start(ctx context.Context, v media.Video, src media.Source, start float64, force bool) (Result, error) {
+func (m *Manager) Start(ctx context.Context, v media.Video, src media.Source, start float64, opts Options) (Result, error) {
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return Result{}, err
 	}
 	id := hex.EncodeToString(nonce[:])
-	transcode := force || !src.Direct
+	canPlayOriginal := src.Direct || (opts.Original && src.OriginalMIME != "")
+	transcode := opts.Force || !canPlayOriginal
 	s := &session{Result: Result{ID: id, Mode: "direct", URL: "/stream/" + id + "/original", Duration: src.Duration, Start: start}, path: v.Path}
+	s.MIME = src.OriginalMIME
+	s.HasAudio = src.Audio != nil
 	if transcode {
 		s.Mode = "hls"
+		s.MIME = "application/vnd.apple.mpegurl"
 		s.URL = "/stream/" + id + "/index.m3u8"
 	}
-	if err := m.install(s, src, transcode); err != nil {
+	if err := m.install(s, src, opts); err != nil {
 		return Result{}, err
 	}
 	// Keep the response private until FFmpeg publishes the first complete segment.
@@ -223,21 +235,21 @@ func (m *Manager) Asset(id, name string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(s.dir, name))
 }
 
-func (m *Manager) Original(id string) (*os.File, func(), error) {
+func (m *Manager) Original(id string) (*os.File, string, func(), error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := m.current
 	if s == nil || s.ID != id || s.Mode != "direct" {
-		return nil, nil, os.ErrNotExist
+		return nil, "", nil, os.ErrNotExist
 	}
 	f, err := os.Open(s.path)
 	if err != nil {
-		return nil, nil, err
+		return nil, "", nil, err
 	}
 	stopClose := context.AfterFunc(s.ctx, func() { f.Close() })
 	s.last = time.Now()
 	s.readers++
-	return f, func() {
+	return f, s.MIME, func() {
 		stopClose()
 		f.Close()
 		m.mu.Lock()

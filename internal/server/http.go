@@ -60,14 +60,20 @@ func (a *api) list(w http.ResponseWriter, r *http.Request) {
 
 func (a *api) start(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ID    string  `json:"videoId"`
-		Start float64 `json:"startSeconds"`
-		Force bool    `json:"forceTranscode"`
+		ID      string  `json:"videoId"`
+		Start   float64 `json:"startSeconds"`
+		Force   bool    `json:"forceTranscode"`
+		Quality string  `json:"quality"`
+		Stereo  bool    `json:"stereoFallback"`
 	}
 	body := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	body.DisallowUnknownFields()
 	if body.Decode(&req) != nil || body.Decode(&struct{}{}) != io.EOF || req.ID == "" || req.Start < 0 || math.IsInf(req.Start, 0) || math.IsNaN(req.Start) {
 		problem(w, 400, "expected videoId and optional nonnegative startSeconds / forceTranscode")
+		return
+	}
+	if req.Quality != "" && req.Quality != "original" {
+		problem(w, 400, "unknown playback quality")
 		return
 	}
 	if !a.creating.TryLock() {
@@ -90,7 +96,8 @@ func (a *api) start(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, "startSeconds must be before the end of the video")
 		return
 	}
-	result, err := a.player.Start(r.Context(), v, src, req.Start, req.Force)
+	opts := playback.Options{Original: req.Quality == "original", Force: req.Force || req.Stereo, Stereo: req.Stereo}
+	result, err := a.player.Start(r.Context(), v, src, req.Start, opts)
 	if err != nil {
 		log.Print(err)
 		problem(w, 503, "could not prepare playback; check server log")
@@ -106,7 +113,7 @@ var segment = regexp.MustCompile(`^seg[0-9]{9}\.ts$`)
 func (a *api) stream(w http.ResponseWriter, r *http.Request) {
 	id, name := r.PathValue("id"), r.PathValue("name")
 	if name == "original" {
-		f, release, err := a.player.Original(id)
+		f, mime, release, err := a.player.Original(id)
 		if err != nil {
 			http.NotFound(w, r)
 			return
@@ -117,7 +124,7 @@ func (a *api) stream(w http.ResponseWriter, r *http.Request) {
 			problem(w, 500, "media unavailable")
 			return
 		}
-		w.Header().Set("Content-Type", "video/mp4")
+		w.Header().Set("Content-Type", mime)
 		http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 		return
 	}

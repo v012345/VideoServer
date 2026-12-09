@@ -15,9 +15,11 @@
 
 ### 播放规格
 
-默认转码目标为 H.264 8-bit 4:2:0、最高 1920×1080、30 fps，音频为 AAC-LC 双声道。窄幅、小尺寸片源保持比例。PQ / HLG 片源转换为 SDR，要求 FFmpeg 包含 zscale 和 tonemap 滤镜。首版使用 libx264 软件编码，实际实时性能取决于电脑和片源。使用首条非封面视频轨和首条音轨，支持无声影片。多音轨选择、字幕和 GPU 编码尚待扩展。
+新版电视 App 默认请求 `quality: "original"`。服务器对 Matroska、WebM、MP4 和 MOV 提供原文件的 HTTP Range 读取，保留全部视频、音频及内嵌字幕轨。4K HEVC 10-bit、HDR 和 Dolby Digital Plus Atmos 的实际呈现由片源、电视解码器和音频输出设备决定。播放器优先选用支持的杜比音轨。
 
-符合保守兼容条件的 MP4 可以交给电视直接硬解；其余文件统一走转码。电视端可在点播时指定强制转码，用于设备无法播放的原片。HLS 使用约 2 秒的 MPEG-TS 分片、有限长度的播放列表和滚动清理。暂停或退出时 App 释放会话，恢复时从记录的位置重新请求。服务器在长时间没有媒体请求时也会回收会话。每次启动只接管本进程的临时目录。
+遇到需要转码的封装或电视报告不兼容时，原画模式转为最高 3840×2160、60 fps 的 H.264 HLS，保持比例并避免放大小片源。转码复制首条 AC-3 / E-AC-3 音轨，其他多声道音频转为最高六声道 AAC。设备无法播放音轨时，客户端可请求 `stereoFallback: true` 使用双声道 AAC。HLS 视频编码为 8-bit，PQ / HLG 片源经色调映射输出 SDR，实际转码速度取决于服务器。
+
+旧客户端省略 `quality` 时继续使用原兼容策略：符合条件的 MP4 直放，其他片源转为最高 1080p 和双声道 AAC。两种模式均支持强制转码。HLS 使用约 2 秒的 MPEG-TS 分片和滚动清理。暂停或退出时 App 释放会话，恢复时从记录的位置重新请求。
 
 ## 在电脑上运行
 
@@ -35,7 +37,7 @@ go build -o videoserver.exe ./cmd/videoserver
 | 请求 | 行为 |
 | --- | --- |
 | `GET /api/videos` | 刷新目录，返回含 `id`、`name`、`relativePath`、`size` 的影片数组 |
-| `POST /api/playback` | 请求 JSON 如 `{"videoId":"影片ID","startSeconds":0,"forceTranscode":false}`，创建播放会话 |
+| `POST /api/playback` | 请求 JSON 如 `{"videoId":"影片ID","quality":"original","startSeconds":0,"forceTranscode":false}`，响应中的 `mimeType` 可直接传给播放器，`hasAudio` 指示是否有源音轨 |
 | `GET /stream/{session}/index.m3u8` | 读取转码会话播放列表，分片地址相对于该 URL |
 | `GET /stream/{session}/original` | 读取直放会话原片，支持 HTTP Range |
 | `DELETE /api/playback/{session}` | 停止该会话并释放临时分片，可重复调用 |

@@ -103,6 +103,25 @@ func TestPlayback(t *testing.T) {
 	if b := request("GET", direct.URL, "", "bytes=8-15", 206); len(b) != 8 {
 		t.Fatalf("range length %d", len(b))
 	}
+	var original playback.Result
+	body := fmt.Sprintf(`{"videoId":%q,"quality":"original"}`, ids[".mkv"])
+	if err := json.Unmarshal(request("POST", "/api/playback", body, "", 201), &original); err != nil {
+		t.Fatal(err)
+	}
+	if original.Mode != "direct" || original.MIME != "video/x-matroska" || !original.HasAudio {
+		t.Fatalf("original Matroska: %+v", original)
+	}
+	res, err := host.Client().Head(host.URL + original.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.Header.Get("Content-Type") != original.MIME {
+		t.Fatalf("original Content-Type %q", res.Header.Get("Content-Type"))
+	}
+	if b := request("GET", original.URL, "", "bytes=0-3", 206); !bytes.Equal(b, []byte{0x1a, 0x45, 0xdf, 0xa3}) {
+		t.Fatalf("expected original EBML header, got %x", b)
+	}
 	first := start(".mp4", 0, true)
 	if first.Mode != "hls" {
 		t.Fatalf("force transcode: %+v", first)

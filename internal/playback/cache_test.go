@@ -44,7 +44,7 @@ func TestRollingCacheAndHDR(t *testing.T) {
 	defer m.Close()
 	go m.Reap(ctx)
 	started := time.Now()
-	s, err := m.Start(ctx, media.Video{Path: path}, src, 0, false)
+	s, err := m.Start(ctx, media.Video{Path: path}, src, 0, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

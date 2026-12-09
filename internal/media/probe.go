@@ -28,10 +28,11 @@ type Track struct {
 }
 
 type Source struct {
-	Duration float64
-	Video    Track
-	Audio    *Track
-	Direct   bool
+	Duration     float64
+	Video        Track
+	Audio        *Track
+	Direct       bool
+	OriginalMIME string
 }
 
 func (t Track) HDR() bool { return t.Transfer == "smpte2084" || t.Transfer == "arib-std-b67" }
@@ -69,6 +70,12 @@ func Probe(ctx context.Context, bin, path string) (Source, error) {
 		return Source{}, errors.New("media duration unavailable")
 	}
 	s := Source{Duration: duration}
+	switch {
+	case strings.Contains(result.Format.Name, "matroska"):
+		s.OriginalMIME = "video/x-matroska"
+	case strings.Contains(result.Format.Name, "mp4"):
+		s.OriginalMIME = "video/mp4"
+	}
 	for i := range result.Streams {
 		t := &result.Streams[i]
 		if t.Type == "video" && t.Disposition.Attached == 0 && s.Video.Type == "" {
